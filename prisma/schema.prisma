@@ -1,0 +1,155 @@
+// Prisma schema for ShapeFit Daily
+// Supports: PostgreSQL (Neon / Supabase free tier)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Auth
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Users
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id              String   @id @default(cuid())
+  phone           String?  @unique
+  email           String?  @unique
+  name            String?
+  avatarUrl       String?
+  country         String   @default("BD")
+  isAdmin         Boolean  @default(false)
+  isGuest         Boolean  @default(false)
+  fingerprint     String?  @unique // for guest mode
+
+  playsRemaining  Int      @default(1)
+  hintsRemaining  Int      @default(1)
+  lastPlayResetAt DateTime @default(now())
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  games           Game[]
+  transactions    Transaction[]
+  otpCodes        OtpCode[]
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  phone     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([phone])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Puzzles
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Puzzle {
+  id            String   @id @default(cuid())
+  date          String   @unique // YYYY-MM-DD in Asia/Dhaka
+  rows          Int
+  cols          Int
+  difficulty    String   // 'easy' | 'medium' | 'hard'
+  seedsJson     String   // JSON array of Seed objects (public)
+  solutionJson  String   // JSON array of PlayerShape objects (server-only)
+  generatedAt   DateTime @default(now())
+
+  games         Game[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Games (individual play sessions)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Game {
+  id                String    @id @default(cuid())
+  userId            String
+  puzzleId          String
+  startedAt         DateTime  @default(now())
+  completedAt       DateTime?
+  timeMs            Int?      // null until solved
+  solved            Boolean   @default(false)
+  countsForRanking  Boolean   @default(true) // false for extra-paid plays
+  hintsUsed         Int       @default(0)
+
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  puzzle  Puzzle @relation(fields: [puzzleId], references: [id])
+
+  @@index([puzzleId, timeMs])
+  @@index([userId, startedAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Transactions / Payments
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Transaction {
+  id             String   @id @default(cuid())
+  userId         String
+  amountBdt      Int
+  amountUsd      Int?     // in cents
+  paymentMethod  String   // 'sslcommerz' | 'stripe' | 'bkash' | 'nagad'
+  gatewayTxnId   String?  @unique
+  status         String   @default("pending") // 'pending' | 'paid' | 'failed' | 'refunded'
+  packType       String   // 'single' | 'bundle5' | 'bundle15' | 'unlimited_day'
+  playsGranted   Int
+  metadata       String?  // JSON for gateway-specific data
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+}
